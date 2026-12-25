@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
+// Filled after the app is published.
 const SITE_URL = process.env.MASHHAD_SITE_URL || 'https://site-39qwly.freebuff.site';
 
 const MAX_JOBS = 4;
