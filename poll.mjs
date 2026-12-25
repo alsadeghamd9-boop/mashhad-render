@@ -1,13 +1,9 @@
-#!/usr/bin/env node
-// Polls the app for queued render jobs and renders them one by one.
-// Used by the scheduled workflow when the app has no GitHub token to dispatch directly.
 import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-// Filled after the app is published.
 const SITE_URL = process.env.MASHHAD_SITE_URL || 'https://site-39qwly.freebuff.site';
 
 const MAX_JOBS = 4;
