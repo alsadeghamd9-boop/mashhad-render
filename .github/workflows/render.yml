@@ -44,7 +44,7 @@ jobs:
           ffmpeg -version | head -1
 
       - name: Install dependencies
-        run: npm ci --no-audit --no-fund
+        run: npm install --no-audit --no-fund
 
       - name: Prepare browser
         run: npx hyperframes browser ensure
