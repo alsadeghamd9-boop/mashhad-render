@@ -1,1 +1,14 @@
-placeholder
+{
+  "name": "mashhad-render",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Render worker for مَشْهَد videos (HyperFrames). Contains no client data.",
+  "scripts": {
+    "render": "node render.mjs",
+    "poll": "node poll.mjs"
+  },
+  "dependencies": {
+    "hyperframes": "0.10.72"
+  }
+}
