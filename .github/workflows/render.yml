@@ -1,0 +1,65 @@
+name: render
+
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        description: Job id
+        required: true
+      base:
+        description: Public app origin
+        required: true
+      token:
+        description: Job render token
+        required: true
+  schedule:
+    - cron: '*/5 * * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: render-${{ github.event_name }}
+  cancel-in-progress: false
+
+jobs:
+  render:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install system libraries (Chrome + FFmpeg)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            ffmpeg libnss3 libnspr4 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 \
+            libdrm2 libxkbcommon0 libatspi2.0-0t64 libxcomposite1 libxdamage1 \
+            libxfixes3 libxrandr2 libgbm1 libpango-1.0-0 libcairo2 libasound2t64 \
+            fonts-liberation fontconfig || true
+          ffmpeg -version | head -1
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Prepare browser
+        run: npx hyperframes browser ensure
+
+      - name: Render dispatched job
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        env:
+          JOB: ${{ inputs.job }}
+          BASE: ${{ inputs.base }}
+          TOKEN: ${{ inputs.token }}
+        run: |
+          set -euo pipefail
+          curl -fsS --retry 3 --retry-delay 3 "$BASE/api/render/job?id=$JOB&token=$TOKEN" -o job.json
+          node render.mjs job.json
+
+      - name: Render queued jobs
+        if: ${{ github.event_name == 'schedule' }}
+        run: node poll.mjs
