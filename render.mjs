@@ -126,6 +126,89 @@ function layoutTimings(target, audioDurs, speed) {
   return out;
 }
 
+
+// ---- LTX image-to-video (free Hugging Face space) ----
+const LTX_HOSTS = [
+  'https://lightricks-ltx-video-distilled.hf.space',
+  'https://linoyts-ltx-video-distilled.hf.space',
+];
+
+async function hfUpload(host, file) {
+  const buf = fs.readFileSync(file);
+  const fd = new FormData();
+  fd.append('files', new Blob([buf]), path.basename(file));
+  const r = await fetch(host + '/gradio_api/upload', { method: 'POST', body: fd, signal: AbortSignal.timeout(30000) });
+  if (!r.ok) throw new Error('upload HTTP ' + r.status);
+  const j = await r.json();
+  const p = Array.isArray(j) ? j[0] : null;
+  if (!p) throw new Error('upload returned no path');
+  return p;
+}
+
+async function ltxClip(imagePath, prompt, outPath) {
+  for (const host of LTX_HOSTS) {
+    try {
+      const uploaded = await hfUpload(host, imagePath);
+      const body = {
+        data: [
+          prompt,
+          'worst quality, inconsistent motion, blurry, jittery, distorted',
+          { path: uploaded, meta: { _type: 'gradio.FileData' } },
+          null,
+          512,
+          704,
+          'image-to-video',
+          3,
+          9,
+          42,
+          true,
+          1,
+          false,
+        ],
+      };
+      const c = await fetch(host + '/gradio_api/call/image_to_video', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(30000),
+      });
+      if (!c.ok) throw new Error('call HTTP ' + c.status);
+      const { event_id: eventId } = await c.json();
+      if (!eventId) throw new Error('no event_id');
+      const stream = await fetch(`${host}/gradio_api/call/image_to_video/${eventId}`, {
+        signal: AbortSignal.timeout(120000),
+      });
+      const text = await stream.text();
+      const m = text.match(/"url"\s*:\s*"([^"]+\.mp4[^"]*)"/);
+      if (!m) throw new Error('no video url in stream');
+      const url = m[1].replace(/\\u0026/g, '&').replace(/\\\//g, '/');
+      await download(url, outPath);
+      if (fs.existsSync(outPath) && fs.statSync(outPath).size > 10000) return outPath;
+      throw new Error('downloaded file too small');
+    } catch (e) {
+      log('[ltx] failed on', host, String(e && e.message));
+    }
+  }
+  return null;
+}
+
+// stretch a short clip to the scene length by looping it
+function fitClip(input, out, seconds) {
+  const r = run(FFMPEG, [
+    '-v', 'error', '-y',
+    '-stream_loop', '-1',
+    '-i', input,
+    '-t', seconds.toFixed(3),
+    '-r', '30',
+    '-vf', 'scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920',
+    '-an', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p',
+    out,
+  ]);
+  if (r.status === 0 && fs.existsSync(out)) return out;
+  log('[ltx] fitClip failed', (r.stderr || '').slice(-400));
+  return null;
+}
+
 async function main() {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'mashhad-'));
   const assets = path.join(work, 'assets');
@@ -156,6 +239,21 @@ async function main() {
       else await download(s.imageUrl, dest);
       image = name;
     }
+    let clip = null;
+    if (image) {
+      const imgPath = path.join(work, image);
+      const base = String(s.imgPrompt || '').trim();
+      const prompt = (/[\u0600-\u06FF]/.test(base) || !base ? 'cinematic documentary scene, people and place, natural light' : base) + ', subtle natural motion, cinematic';
+      const raw = path.join(work, `assets/raw-${i + 1}.mp4`);
+      log('generating clip for scene', i + 1);
+      const made = await ltxClip(imgPath, prompt, raw);
+      if (made) {
+        const fitted = fitClip(made, path.join(work, `assets/vid-${i + 1}.mp4`), Math.max(3, Number(s.durHint) || 4));
+        if (fitted) clip = `assets/vid-${i + 1}.mp4`;
+      }
+      if (!clip) log('scene', i + 1, 'has no clip, using still image');
+    }
+
     let audioFile = null;
     let audioDur = 0;
     if (s.audio || s.audioUrl) {
@@ -165,7 +263,7 @@ async function main() {
       audioDur = mediaDuration(dest);
       audioFile = dest;
     }
-    local.push({ text: String(s.text || '').trim(), image, audioFile, audioDur });
+    local.push({ text: String(s.text || '').trim(), image, clip, audioFile, audioDur });
   }
 
   // 2. plan timings (speed up slightly only when the speech is longer than the target)
@@ -199,7 +297,7 @@ async function main() {
   const scenes = local.map((s, i) => {
     const t = timings[i];
     const audio = s.audioFile && t.audioDur > 0 ? { src: `assets/audio-${i + 1}.wav`, start: t.audioStart, dur: Math.min(t.audioDur, Math.max(0.2, t.dur - (t.audioStart - t.start) - 0.02)) } : null;
-    return { text: s.text, image: s.image, audio, start: t.start, dur: t.dur };
+    return { text: s.text, image: s.image, video: s.clip, audio, start: t.start, dur: t.dur };
   });
   fs.writeFileSync(path.join(work, 'index.html'), buildHtml(job, scenes, total, tpl));
   log('template', tpl, 'speed', speed.toFixed(2), 'scenes', scenes.length, 'total', total.toFixed(2));

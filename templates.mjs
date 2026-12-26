@@ -26,6 +26,7 @@ html,body{width:1080px;height:1920px;overflow:hidden;background:#0B1020;font-fam
 #root{position:relative;width:1080px;height:1920px;overflow:hidden;background:#0B1020}
 .scene{position:absolute;inset:0;overflow:hidden;background:#0B1020}
 .scene .bg{position:absolute;inset:-80px;background-size:cover;background-position:center;will-change:transform}
+  .scene video.bg{width:calc(100% + 160px);height:calc(100% + 160px);object-fit:cover;left:0;top:0}
 .scene .veil{position:absolute;inset:0}
 .headline{font-weight:900;line-height:1.3;color:#fff;text-align:right;letter-spacing:-.005em;text-wrap:balance;overflow-wrap:break-word}
 .mark{display:flex;align-items:center;gap:18px}
@@ -96,6 +97,11 @@ export function fitFont(text, width, maxHeight, maxSize = 108, minSize = 46) {
   return minSize;
 }
 
+function bgLayer(sc, id) {
+  if (sc.video) return `<video class="bg vid" id="${id}-bg" src="${sc.video}" muted playsinline loop preload="auto" autoplay></video>`;
+  return `<div class="bg" id="${id}-bg" style="background-image:url('${sc.image}')"></div>`;
+}
+
 function esc(s) {
   return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
@@ -116,12 +122,12 @@ export function buildHtml(job, scenes, total, tpl) {
   scenes.forEach((sc, i) => {
     const text = sc.text || '';
     const id = `s${i + 1}`;
-    const hasImg = !!sc.image;
+    const hasImg = !!(sc.image || sc.video);
     let block;
     if (tpl === 'bold') {
       const fs = fitFont(text, 928, 700, 112);
       const bg = hasImg
-        ? `<div class="bg" id="${id}-bg" style="background-image:url('${sc.image}')"></div><div class="veil"></div>`
+        ? `${bgLayer(sc, id)}<div class="veil"></div>`
         : `<div class="bg solid" id="${id}-bg"><div class="dots"></div><span class="orb o1"></span><span class="orb o2"></span></div><div class="veil solid"></div>`;
       block = `${bg}
       <div class="copy">
@@ -131,7 +137,7 @@ export function buildHtml(job, scenes, total, tpl) {
     } else if (tpl === 'story') {
       const fs = fitFont(text, 936, 560, 86);
       const media = hasImg
-        ? `<div class="bg" id="${id}-bg" style="background-image:url('${sc.image}')"></div><div class="shade"></div>`
+        ? `${bgLayer(sc, id)}<div class="shade"></div>`
         : `<div class="placeholder">${BRAND_MARK}</div>`;
       block = `<div class="glow"></div>
       <div class="frame" id="${id}-frame">${media}</div>
@@ -143,7 +149,7 @@ export function buildHtml(job, scenes, total, tpl) {
     } else {
       const fs = fitFont(text, 928, 470, 84);
       const media = hasImg
-        ? `<div class="bg" id="${id}-bg" style="background-image:url('${sc.image}')"></div><div class="shade"></div>`
+        ? `${bgLayer(sc, id)}<div class="shade"></div>`
         : `<div class="placeholder"><div class="dots"></div>${BRAND_MARK_AS_BIG}</div>`;
       block = `<div class="media" id="${id}-media">${media}</div>
       <div class="panel" id="${id}-panel">
