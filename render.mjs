@@ -1,1 +1,1 @@
-PLACEHOLDER_CONTENT
+" + open('render/render.mjs').read() + "
