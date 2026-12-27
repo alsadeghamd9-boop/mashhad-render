@@ -2,7 +2,7 @@
 // Renders one "مَشْهَد" job with HyperFrames.
 // Usage: node render.mjs <job.json> [--out path/to/out.mp4] [--keep]
 // job.json (remote mode):
-// { jobId, target, style, template, palette, title, scenes:[{text, imageUrl, audioUrl}],
+// { jobId, target, style, template, palette, title, scenes:[{text, imageUrl, videoUrl, audioUrl}], 
 //   assetBase, callbackUrl, callbackToken }
 // Local mode: scenes[].image / scenes[].audio are local file paths and no callbackUrl.
 
@@ -84,6 +84,91 @@ async function download(url, dest) {
   }
 }
 
+async function imageToLtxVideo(imagePath, prompt, dest) {
+  const LTX_BASE = 'https://lightricks-ltx-video-distilled.hf.space';
+  const fullPrompt = (prompt || 'sudanese scene') + ', subtle natural motion, cinematic';
+  const negPrompt = 'worst quality, inconsistent motion, blurry, jittery, distorted';
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      // Step 1: Upload image
+      const imgBuf = fs.readFileSync(imagePath);
+      const blob = new Blob([imgBuf], { type: 'image/jpeg' });
+      const formData = new FormData();
+      formData.append('files', blob, 'image.jpg');
+      const uploadCtrl = new AbortController(); const uploadTid = setTimeout(() => uploadCtrl.abort(), 15000);
+      const uploadRes = await fetch(LTX_BASE + '/gradio_api/upload', { method: 'POST', body: formData, signal: uploadCtrl.signal }).finally(() => clearTimeout(uploadTid));
+      if (!uploadRes.ok) throw new Error('upload failed ' + uploadRes.status);
+      const uploadData = await uploadRes.json();
+      const remotePath = Array.isArray(uploadData) ? uploadData[0] : null;
+      if (!remotePath) throw new Error('no remote path');
+
+      // Step 2: Call image_to_video
+      const callCtrl = new AbortController(); const callTid = setTimeout(() => callCtrl.abort(), 15000);
+      const callRes = await fetch(LTX_BASE + '/gradio_api/call/image_to_video', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          data: [fullPrompt, negPrompt, { path: remotePath, meta: { _type: 'gradio.FileData' } }, null, 512, 704, 'image-to-video', 3, 9, 42, true, 1, false]
+        }),
+        signal: callCtrl.signal,
+      }).finally(() => clearTimeout(callTid));
+      if (!callRes.ok) throw new Error('call failed ' + callRes.status);
+      const callData = await callRes.json();
+      const eventId = callData.event_id;
+      if (!eventId) throw new Error('no event_id');
+
+      // Step 3: Poll SSE (90s deadline)
+      let videoUrl = null;
+      const deadline = Date.now() + 90000;
+      for (let i = 0; i < 25; i++) {
+        if (Date.now() > deadline) break;
+        await new Promise((r) => setTimeout(r, 4000));
+        if (Date.now() > deadline) break;
+        try {
+          const pollCtrl = new AbortController(); const pollTid = setTimeout(() => pollCtrl.abort(), 10000);
+          const pollRes = await fetch(LTX_BASE + '/gradio_api/call/image_to_video/' + eventId, {
+            headers: { 'Accept': 'text/event-stream' },
+            signal: pollCtrl.signal,
+          }).finally(() => clearTimeout(pollTid));
+          if (!pollRes.ok) continue;
+          const text = await pollRes.text();
+          const lines = text.split('\n');
+          for (const line of lines) {
+            if (line.startsWith('data:')) {
+              try {
+                const json = JSON.parse(line.slice(5).trim());
+                if (Array.isArray(json)) {
+                  for (const item of json) {
+                    if (item && item.video && item.video.url) { videoUrl = item.video.url; break; }
+                  }
+                }
+                if (!videoUrl && json.video && json.video.url) videoUrl = json.video.url;
+                if (videoUrl) break;
+              } catch (e) {}
+            }
+          }
+          if (videoUrl) break;
+        } catch (e) {}
+      }
+      if (!videoUrl) throw new Error('no video url');
+
+      // Step 4: Download video
+      const vidCtrl = new AbortController(); const vidTid = setTimeout(() => vidCtrl.abort(), 30000);
+      const vidRes = await fetch(videoUrl, { signal: vidCtrl.signal }).finally(() => clearTimeout(vidTid));
+      if (!vidRes.ok) throw new Error('download failed ' + vidRes.status);
+      fs.writeFileSync(dest, Buffer.from(await vidRes.arrayBuffer()));
+      log('LTX video generated:', dest);
+      return dest;
+    } catch (e) {
+      log('LTX attempt', attempt + 1, 'failed:', e.message);
+      if (attempt === 0) await new Promise((r) => setTimeout(r, 2000));
+    }
+  }
+  return null;
+}
+
+
 function pickTemplate(style, template) {
   if (template === 'bold' || template === 'story' || template === 'cards') return template;
   if (style === 'edu') return 'story';
@@ -110,7 +195,6 @@ function layoutTimings(target, audioDurs, speed) {
     const extra = (target - base) / n;
     pads = pads.map(() => extra);
   } else if (base > target + 0.05) {
-    // squeeze gaps first, then leads
     const cut = Math.min(base - target, gaps.reduce((x, y) => x + y, 0) + leads.reduce((x, y) => x + y, 0) - n * 0.04);
     const gsum = gaps.reduce((x, y) => x + y, 0);
     const lsum = leads.reduce((x, y) => x + y, 0);
@@ -126,87 +210,34 @@ function layoutTimings(target, audioDurs, speed) {
   return out;
 }
 
-
-// ---- LTX image-to-video (free Hugging Face space) ----
-const LTX_HOSTS = [
-  'https://lightricks-ltx-video-distilled.hf.space',
-  'https://linoyts-ltx-video-distilled.hf.space',
-];
-
-async function hfUpload(host, file) {
-  const buf = fs.readFileSync(file);
-  const fd = new FormData();
-  fd.append('files', new Blob([buf]), path.basename(file));
-  const r = await fetch(host + '/gradio_api/upload', { method: 'POST', body: fd, signal: AbortSignal.timeout(30000) });
-  if (!r.ok) throw new Error('upload HTTP ' + r.status);
-  const j = await r.json();
-  const p = Array.isArray(j) ? j[0] : null;
-  if (!p) throw new Error('upload returned no path');
-  return p;
-}
-
-async function ltxClip(imagePath, prompt, outPath) {
-  for (const host of LTX_HOSTS) {
-    try {
-      const uploaded = await hfUpload(host, imagePath);
-      const body = {
-        data: [
-          prompt,
-          'worst quality, inconsistent motion, blurry, jittery, distorted',
-          { path: uploaded, meta: { _type: 'gradio.FileData' } },
-          null,
-          512,
-          704,
-          'image-to-video',
-          3,
-          9,
-          42,
-          true,
-          1,
-          false,
-        ],
-      };
-      const c = await fetch(host + '/gradio_api/call/image_to_video', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(30000),
-      });
-      if (!c.ok) throw new Error('call HTTP ' + c.status);
-      const { event_id: eventId } = await c.json();
-      if (!eventId) throw new Error('no event_id');
-      const stream = await fetch(`${host}/gradio_api/call/image_to_video/${eventId}`, {
-        signal: AbortSignal.timeout(120000),
-      });
-      const text = await stream.text();
-      const m = text.match(/"url"\s*:\s*"([^"]+\.mp4[^"]*)"/);
-      if (!m) throw new Error('no video url in stream');
-      const url = m[1].replace(/\\u0026/g, '&').replace(/\\\//g, '/');
-      await download(url, outPath);
-      if (fs.existsSync(outPath) && fs.statSync(outPath).size > 10000) return outPath;
-      throw new Error('downloaded file too small');
-    } catch (e) {
-      log('[ltx] failed on', host, String(e && e.message));
-    }
+function makeZoompan(imagePath, outPath, dur, mode) {
+  const frames = Math.max(1, Math.round(dur * 30));
+  let zExpr, xExpr, yExpr;
+  if (mode === 0) {
+    // zoom in (slow)
+    zExpr = `min(1.15,1+0.15*on/${frames})`;
+    xExpr = `iw/2-(iw/zoom/2)`;
+    yExpr = `ih/2-(ih/zoom/2)`;
+  } else if (mode === 1) {
+    // zoom out (slow)
+    zExpr = `max(1,1.15-0.15*on/${frames})`;
+    xExpr = `iw/2-(iw/zoom/2)`;
+    yExpr = `ih/2-(ih/zoom/2)`;
+  } else {
+    // pan right (slow)
+    zExpr = `1.1`;
+    xExpr = `(iw-iw/zoom)*on/${frames}`;
+    yExpr = `ih/2-(ih/zoom/2)`;
   }
-  return null;
-}
-
-// stretch a short clip to the scene length by looping it
-function fitClip(input, out, seconds) {
+  const vf = `scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,zoompan=z='${zExpr}':x='${xExpr}':y='${yExpr}':d=1:s=1080x1920:fps=30`;
   const r = run(FFMPEG, [
-    '-v', 'error', '-y',
-    '-stream_loop', '-1',
-    '-i', input,
-    '-t', seconds.toFixed(3),
-    '-r', '30',
-    '-vf', 'scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920',
-    '-an', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p',
-    out,
+    '-y', '-loop', '1', '-framerate', '30', '-i', imagePath,
+    '-vf', vf,
+    '-t', dur.toFixed(3), '-r', '30',
+    '-c:v', 'libx264', '-preset', 'fast', '-crf', '23',
+    '-pix_fmt', 'yuv420p', '-an', outPath,
   ]);
-  if (r.status === 0 && fs.existsSync(out)) return out;
-  log('[ltx] fitClip failed', (r.stderr || '').slice(-400));
-  return null;
+  return r.status === 0 && fs.existsSync(outPath);
 }
 
 async function main() {
@@ -225,6 +256,9 @@ async function main() {
   const target = Number(job.target) || 15;
   const scenesIn = Array.isArray(job.scenes) ? job.scenes : [];
   if (!scenesIn.length) throw new Error('job has no scenes');
+  // Check if any scene has an image or video
+  const hasAnyMedia = scenesIn.some((s) => s.imageUrl || s.videoUrl || s.image || s.video);
+  if (!hasAnyMedia) throw new Error('لا توجد صور أو مقاطع، العدة 15 ثانية فاضية');
 
   // 1. fetch / copy assets
   const local = [];
@@ -239,21 +273,15 @@ async function main() {
       else await download(s.imageUrl, dest);
       image = name;
     }
-    let clip = null;
-    if (image) {
-      const imgPath = path.join(work, image);
-      const base = String(s.imgPrompt || '').trim();
-      const prompt = (/[\u0600-\u06FF]/.test(base) || !base ? 'cinematic documentary scene, people and place, natural light' : base) + ', subtle natural motion, cinematic';
-      const raw = path.join(work, `assets/raw-${i + 1}.mp4`);
-      log('generating clip for scene', i + 1);
-      const made = await ltxClip(imgPath, prompt, raw);
-      if (made) {
-        const fitted = fitClip(made, path.join(work, `assets/vid-${i + 1}.mp4`), Math.max(3, Number(s.durHint) || 4));
-        if (fitted) clip = `assets/vid-${i + 1}.mp4`;
-      }
-      if (!clip) log('scene', i + 1, 'has no clip, using still image');
+    let video = null;
+    if (s.video || s.videoUrl) {
+      const name = `assets/vid-${i + 1}.mp4`;
+      const dest = path.join(work, name);
+      if (s.video) fs.copyFileSync(s.video, dest);
+      else await download(s.videoUrl, dest);
+      video = name;
     }
-
+    // Static images get ffmpeg zoompan motion later (after timings are known).
     let audioFile = null;
     let audioDur = 0;
     if (s.audio || s.audioUrl) {
@@ -263,7 +291,7 @@ async function main() {
       audioDur = mediaDuration(dest);
       audioFile = dest;
     }
-    local.push({ text: String(s.text || '').trim(), image, clip, audioFile, audioDur });
+    local.push({ text: String(s.text || '').trim(), image, video, audioFile, audioDur });
   }
 
   // 2. plan timings (speed up slightly only when the speech is longer than the target)
@@ -292,12 +320,61 @@ async function main() {
     }
   }
 
+  // 3a. generate ffmpeg zoompan clips for static images (alternating camera motion)
+  for (let i = 0; i < local.length; i++) {
+    const s = local[i];
+    if (s.video || !s.image) continue;
+    const t = timings[i];
+    const sceneDur = t.dur;
+    const imgPath = path.join(work, s.image);
+    const vidName = `assets/vid-${i + 1}.mp4`;
+    const vidDest = path.join(work, vidName);
+    const mode = i % 3; // 0 zoom in, 1 zoom out, 2 pan right
+    log('generating ffmpeg zoompan for scene', i + 1, 'mode', mode, 'dur', sceneDur.toFixed(2));
+    const ok = makeZoompan(imgPath, vidDest, sceneDur, mode);
+    if (ok) {
+      s.video = vidName;
+      log('zoompan generated for scene', i + 1);
+    } else {
+      log('zoompan failed for scene', i + 1, '- will use static image');
+    }
+  }
+
+  // 3b. process video clips to match scene duration and 1080x1920
+  for (let i = 0; i < local.length; i++) {
+    const s = local[i];
+    if (!s.video) continue;
+    const t = timings[i];
+    const sceneDur = t.dur;
+    const srcPath = path.join(work, s.video);
+    const outPath = path.join(work, `assets/vid-${i + 1}-proc.mp4`);
+    // Scale + crop to 1080x1920, loop to scene duration
+    const r = run(FFMPEG, [
+      '-v', 'error', '-y',
+      '-stream_loop', '-1',
+      '-i', srcPath,
+      '-vf', 'scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1',
+      '-t', sceneDur.toFixed(3),
+      '-c:v', 'libx264', '-preset', 'fast', '-crf', '23',
+      '-an', '-r', '30',
+      outPath
+    ]);
+    if (r.status === 0 && fs.existsSync(outPath)) {
+      s.video = `assets/vid-${i + 1}-proc.mp4`;
+      log('video processed for scene', i + 1, 'duration', sceneDur.toFixed(2));
+    } else {
+      log('video processing failed for scene', i + 1, r.stderr);
+      // Fall back to image if available
+      s.video = null;
+    }
+  }
+
   // 4. build composition
   const tpl = pickTemplate(job.style, job.template);
   const scenes = local.map((s, i) => {
     const t = timings[i];
     const audio = s.audioFile && t.audioDur > 0 ? { src: `assets/audio-${i + 1}.wav`, start: t.audioStart, dur: Math.min(t.audioDur, Math.max(0.2, t.dur - (t.audioStart - t.start) - 0.02)) } : null;
-    return { text: s.text, image: s.image, video: s.clip, audio, start: t.start, dur: t.dur };
+    return { text: s.text, image: s.image, video: s.video, audio, start: t.start, dur: t.dur };
   });
   fs.writeFileSync(path.join(work, 'index.html'), buildHtml(job, scenes, total, tpl));
   log('template', tpl, 'speed', speed.toFixed(2), 'scenes', scenes.length, 'total', total.toFixed(2));

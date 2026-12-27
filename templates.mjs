@@ -26,7 +26,6 @@ html,body{width:1080px;height:1920px;overflow:hidden;background:#0B1020;font-fam
 #root{position:relative;width:1080px;height:1920px;overflow:hidden;background:#0B1020}
 .scene{position:absolute;inset:0;overflow:hidden;background:#0B1020}
 .scene .bg{position:absolute;inset:-80px;background-size:cover;background-position:center;will-change:transform}
-  .scene video.bg{width:calc(100% + 160px);height:calc(100% + 160px);object-fit:cover;left:0;top:0}
 .scene .veil{position:absolute;inset:0}
 .headline{font-weight:900;line-height:1.3;color:#fff;text-align:right;letter-spacing:-.005em;text-wrap:balance;overflow-wrap:break-word}
 .mark{display:flex;align-items:center;gap:18px}
@@ -97,11 +96,6 @@ export function fitFont(text, width, maxHeight, maxSize = 108, minSize = 46) {
   return minSize;
 }
 
-function bgLayer(sc, id) {
-  if (sc.video) return `<video class="bg vid" id="${id}-bg" src="${sc.video}" muted playsinline loop preload="auto" autoplay></video>`;
-  return `<div class="bg" id="${id}-bg" style="background-image:url('${sc.image}')"></div>`;
-}
-
 function esc(s) {
   return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
@@ -122,13 +116,16 @@ export function buildHtml(job, scenes, total, tpl) {
   scenes.forEach((sc, i) => {
     const text = sc.text || '';
     const id = `s${i + 1}`;
-    const hasImg = !!(sc.image || sc.video);
+    const hasImg = !!sc.image;
+    const hasVideo = !!sc.video;
     let block;
     if (tpl === 'bold') {
       const fs = fitFont(text, 928, 700, 112);
-      const bg = hasImg
-        ? `${bgLayer(sc, id)}<div class="veil"></div>`
-        : `<div class="bg solid" id="${id}-bg"><div class="dots"></div><span class="orb o1"></span><span class="orb o2"></span></div><div class="veil solid"></div>`;
+      const bg = hasVideo
+        ? `<video class="bg" id="${id}-bg" src="${sc.video}" autoplay muted loop playsinline style="object-fit:cover;width:100%;height:100%"></video><div class="veil"></div>`
+        : hasImg
+          ? `<div class="bg" id="${id}-bg" style="background-image:url('${sc.image}')"></div><div class="veil"></div>`
+          : `<div class="bg solid" id="${id}-bg"><div class="dots"></div><span class="orb o1"></span><span class="orb o2"></span></div><div class="veil solid"></div>`;
       block = `${bg}
       <div class="copy">
         <div class="bar" id="${id}-bar"></div>
@@ -136,9 +133,11 @@ export function buildHtml(job, scenes, total, tpl) {
       </div>`;
     } else if (tpl === 'story') {
       const fs = fitFont(text, 936, 560, 86);
-      const media = hasImg
-        ? `${bgLayer(sc, id)}<div class="shade"></div>`
-        : `<div class="placeholder">${BRAND_MARK}</div>`;
+      const media = hasVideo
+        ? `<video class="bg" id="${id}-bg" src="${sc.video}" autoplay muted loop playsinline style="object-fit:cover;width:100%;height:100%"></video><div class="shade"></div>`
+        : hasImg
+          ? `<div class="bg" id="${id}-bg" style="background-image:url('${sc.image}')"></div><div class="shade"></div>`
+          : `<div class="placeholder">${BRAND_MARK}</div>`;
       block = `<div class="glow"></div>
       <div class="frame" id="${id}-frame">${media}</div>
       <div class="num" id="${id}-num">${toAr(i + 1)}</div>
@@ -148,9 +147,11 @@ export function buildHtml(job, scenes, total, tpl) {
       </div>`;
     } else {
       const fs = fitFont(text, 928, 470, 84);
-      const media = hasImg
-        ? `${bgLayer(sc, id)}<div class="shade"></div>`
-        : `<div class="placeholder"><div class="dots"></div>${BRAND_MARK_AS_BIG}</div>`;
+      const media = hasVideo
+        ? `<video class="bg" id="${id}-bg" src="${sc.video}" autoplay muted loop playsinline style="object-fit:cover;width:100%;height:100%"></video><div class="shade"></div>`
+        : hasImg
+          ? `<div class="bg" id="${id}-bg" style="background-image:url('${sc.image}')"></div><div class="shade"></div>`
+          : `<div class="placeholder"><div class="dots"></div>${BRAND_MARK_AS_BIG}</div>`;
       block = `<div class="media" id="${id}-media">${media}</div>
       <div class="panel" id="${id}-panel">
         <div class="bar" id="${id}-bar"></div>
@@ -162,16 +163,18 @@ export function buildHtml(job, scenes, total, tpl) {
 
     const S = sc.start;
     const D = sc.dur;
-    const fade = Math.min(0.34, D * 0.25);
-    // scene entrance (only from scene 2 on; scene 1 is visible from frame 0)
+    const fade = Math.min(0.4, D * 0.25);
+    // scene entrance (only from scene 2 on; scene 1 is visible from frame 0): crossfade + light slide
     if (i > 0) {
-      scripts.push(`gsap.set("#${id}",{opacity:0});tl.to("#${id}",{opacity:1,duration:${fade},ease:"power2.out"},${(S - 0.01).toFixed(3)});`);
+      scripts.push(`gsap.set("#${id}",{opacity:0,x:40});tl.to("#${id}",{opacity:1,x:0,duration:${fade},ease:"power2.out"},${(S - 0.01).toFixed(3)});`);
     }
     const t0 = S + 0.12;
     if (tpl === 'bold') {
       scripts.push(`gsap.set("#${id}-bar",{opacity:0,scaleX:0,transformOrigin:"right center"});tl.to("#${id}-bar",{opacity:1,scaleX:1,duration:0.5,ease:"power3.out"},${t0.toFixed(3)});`);
       scripts.push(`gsap.set("#${id}-head",{opacity:0,y:64});tl.to("#${id}-head",{opacity:1,y:0,duration:0.62,ease:"power3.out"},${(t0 + 0.1).toFixed(3)});`);
-      if (hasImg) {
+      if (hasVideo) {
+        // motion is baked into the clip; no extra zoom
+      } else if (hasImg) {
         const z = i % 2 === 0 ? 1.16 : 1.04;
         scripts.push(`gsap.fromTo("#${id}-bg",{scale:${i % 2 === 0 ? 1.05 : 1.16}},{scale:${z},duration:${(D + 0.2).toFixed(3)},ease:"none"},${S.toFixed(3)});`);
       } else {
@@ -183,14 +186,14 @@ export function buildHtml(job, scenes, total, tpl) {
       scripts.push(`gsap.set("#${id}-num",{opacity:0,scale:0.4});tl.to("#${id}-num",{opacity:1,scale:1,duration:0.5,ease:"back.out(2)"},${(t0 + 0.22).toFixed(3)});`);
       scripts.push(`gsap.set("#${id}-bar",{opacity:0,scaleX:0,transformOrigin:"right center"});tl.to("#${id}-bar",{opacity:1,scaleX:1,duration:0.45,ease:"power3.out"},${(t0 + 0.3).toFixed(3)});`);
       scripts.push(`gsap.set("#${id}-head",{opacity:0,y:48});tl.to("#${id}-head",{opacity:1,y:0,duration:0.55,ease:"power3.out"},${(t0 + 0.38).toFixed(3)});`);
-      if (hasImg) scripts.push(`gsap.fromTo("#${id}-bg",{scale:1.04},{scale:1.14,duration:${(D + 0.2).toFixed(3)},ease:"none"},${S.toFixed(3)});`);
+      if (hasImg && !hasVideo) scripts.push(`gsap.fromTo("#${id}-bg",{scale:1.04},{scale:1.14,duration:${(D + 0.2).toFixed(3)},ease:"none"},${S.toFixed(3)});`);
     } else {
       scripts.push(`gsap.set("#${id}-media",{opacity:0,scale:1.04});tl.to("#${id}-media",{opacity:1,scale:1,duration:0.55,ease:"power2.out"},${t0.toFixed(3)});`);
       scripts.push(`gsap.set("#${id}-panel",{y:140});tl.to("#${id}-panel",{y:0,duration:0.62,ease:"power3.out"},${(t0 + 0.05).toFixed(3)});`);
       scripts.push(`gsap.set("#${id}-bar",{opacity:0,scaleX:0,transformOrigin:"right center"});tl.to("#${id}-bar",{opacity:1,scaleX:1,duration:0.45,ease:"power3.out"},${(t0 + 0.3).toFixed(3)});`);
       scripts.push(`gsap.set("#${id}-head",{opacity:0,y:44});tl.to("#${id}-head",{opacity:1,y:0,duration:0.55,ease:"power3.out"},${(t0 + 0.36).toFixed(3)});`);
       scripts.push(`gsap.set("#${id}-foot",{opacity:0});tl.to("#${id}-foot",{opacity:1,duration:0.5,ease:"power1.out"},${(t0 + 0.6).toFixed(3)});`);
-      if (hasImg) scripts.push(`gsap.fromTo("#${id}-bg",{scale:1.04},{scale:1.13,duration:${(D + 0.2).toFixed(3)},ease:"none"},${S.toFixed(3)});`);
+      if (hasImg && !hasVideo) scripts.push(`gsap.fromTo("#${id}-bg",{scale:1.04},{scale:1.13,duration:${(D + 0.2).toFixed(3)},ease:"none"},${S.toFixed(3)});`);
     }
 
     if (sc.audio) {
