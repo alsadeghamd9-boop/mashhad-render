@@ -73,7 +73,9 @@ function mediaDuration(file) {
 async function download(url, dest) {
   for (let i = 0; i < 3; i++) {
     try {
-      const res = await fetch(url);
+      const headers = {};
+      if (url.includes('ccmixter.org')) headers['Referer'] = 'https://ccmixter.org/';
+      const res = await fetch(url, { headers });
       if (!res.ok) throw new Error('HTTP ' + res.status);
       fs.writeFileSync(dest, Buffer.from(await res.arrayBuffer()));
       return;
@@ -299,7 +301,7 @@ async function main() {
   }
 
   // 1b. Generate TTS audio with Piper (offline, no keys) when voice === 'piper'
-  const voiceOpt = (job.options && job.options.voice) || 'piper';
+  const voiceOpt = (job.options && job.options.voice) || job.voice || 'piper';
   if (voiceOpt === 'piper') {
     const PIPER_MODEL = process.env.PIPER_MODEL || path.join(HERE, 'models', 'ar_JO-clartts-medium.onnx');
     for (let i = 0; i < local.length; i++) {
@@ -431,8 +433,8 @@ async function main() {
   }
 
   // 5b. mix background music if requested (low volume, fade in/out)
-  const musicOpt = (job.options && job.options.music) || 'none';
-  const musicTrack = (job.options && job.options.musicTrack) || null;
+  const musicOpt = (job.options && job.options.music) || job.music || 'none';
+  const musicTrack = (job.options && job.options.musicTrack) || job.musicTrack || null;
   let musicFile = null;
   let musicLabel = null;
   if (musicTrack && musicTrack.url && musicTrack.url.startsWith('http')) {
