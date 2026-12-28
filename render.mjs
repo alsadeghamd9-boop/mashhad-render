@@ -170,9 +170,13 @@ async function imageToLtxVideo(imagePath, prompt, dest) {
 
 
 function pickTemplate(style, template) {
-  if (template === 'bold' || template === 'story' || template === 'cards') return template;
+  const alias = { ad: 'bold', edu: 'story', trailer: 'bold', kids: 'story', shorts: 'cards' };
+  if (alias[template]) return alias[template];
+  if (['bold', 'story', 'cards'].includes(template)) return template;
   if (style === 'edu') return 'story';
-  if (style === 'post') return 'cards';
+  if (style === 'ad') return 'bold';
+  if (style === 'short') return 'cards';
+  if (style === 'long') return 'story';
   return 'bold';
 }
 
@@ -292,6 +296,33 @@ async function main() {
       audioFile = dest;
     }
     local.push({ text: String(s.text || '').trim(), image, video, audioFile, audioDur });
+  }
+
+  // 1b. Generate TTS audio with Piper (offline, no keys) when voice === 'piper'
+  const voiceOpt = (job.options && job.options.voice) || 'piper';
+  if (voiceOpt === 'piper') {
+    const PIPER_MODEL = process.env.PIPER_MODEL || path.join(HERE, 'models', 'ar_JO-clartts-medium.onnx');
+    for (let i = 0; i < local.length; i++) {
+      const s = local[i];
+      if (!s.text) continue;
+      const audioDest = path.join(work, `assets/audio-${i + 1}.wav`);
+      try {
+        const textFile = path.join(work, `assets/text-${i + 1}.txt`);
+        fs.writeFileSync(textFile, s.text);
+        // Run piper via shell pipe
+        const cmd = `cat "${textFile}" | python3 -m piper -m "${PIPER_MODEL}" -f "${audioDest}" 2>&1`;
+        const r = spawnSync('bash', ['-c', cmd], { encoding: 'utf8', timeout: 120000 });
+        if (r.status === 0 && fs.existsSync(audioDest) && fs.statSync(audioDest).size > 1000) {
+          s.audioFile = audioDest;
+          s.audioDur = mediaDuration(audioDest);
+          log('Piper TTS generated for scene', i + 1, 'duration', s.audioDur.toFixed(2));
+        } else {
+          log('Piper TTS failed for scene', i + 1, (r.stderr || r.stdout || '').slice(-300));
+        }
+      } catch (e) {
+        log('Piper TTS error for scene', i + 1, e.message);
+      }
+    }
   }
 
   // 2. plan timings (speed up slightly only when the speech is longer than the target)

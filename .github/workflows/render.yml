@@ -33,6 +33,10 @@ jobs:
         with:
           node-version: '22'
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
       - name: Install system libraries (Chrome + FFmpeg)
         run: |
           sudo apt-get update -qq
@@ -45,6 +49,23 @@ jobs:
 
       - name: Install dependencies
         run: npm install --no-audit --no-fund
+
+      - name: Install Piper TTS (offline Arabic voice)
+        run: |
+          pip install --quiet piper-tts
+          python3 -m piper --version 2>&1 | head -1 || true
+
+      - name: Download Piper Arabic model (ar_JO-clartts-medium)
+        run: |
+          mkdir -p models
+          BASE="https://huggingface.co/rhasspy/piper-voices/resolve/main/ar/ar_JO/clartts/medium"
+          if [ ! -f models/ar_JO-clartts-medium.onnx ]; then
+            curl -fsSL --retry 3 -o models/ar_JO-clartts-medium.onnx "$BASE/ar_JO-clartts-medium.onnx"
+          fi
+          if [ ! -f models/ar_JO-clartts-medium.onnx.json ]; then
+            curl -fsSL --retry 3 -o models/ar_JO-clartts-medium.onnx.json "$BASE/ar_JO-clartts-medium.onnx.json"
+          fi
+          ls -lh models/
 
       - name: Prepare browser
         run: npx hyperframes browser ensure
