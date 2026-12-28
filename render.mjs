@@ -430,6 +430,42 @@ async function main() {
     throw new Error('hyperframes render failed: ' + msg.slice(-1500));
   }
 
+  // 5b. mix background music if requested (low volume, fade in/out)
+  const musicOpt = (job.options && job.options.music) || 'none';
+  const validMusic = ['calm', 'funk'].includes(musicOpt) ? musicOpt : null;
+  if (validMusic) {
+    const musicFile = path.join(HERE, 'music', validMusic + '.mp3');
+    if (fs.existsSync(musicFile)) {
+      const musicOut = out.replace(/\.mp4$/, '.music.mp4');
+      const vidDur = total;
+      const fadeOutStart = Math.max(0, vidDur - 1.5);
+      // check if video has audio stream
+      const probe2 = run(FFPROBE, ['-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', out]);
+      const hasVidAudio = (probe2.stdout || '').trim().length > 0;
+      let filterComplex;
+      if (hasVidAudio) {
+        filterComplex = `[1:a]volume=0.15,afade=t=in:st=0:d=1,afade=t=out:st=${fadeOutStart.toFixed(2)}:d=1.5[music];[0:a][music]amix=inputs=2:duration=first:dropout_transition=2[aout]`;
+      } else {
+        filterComplex = `[1:a]volume=0.15,afade=t=in:st=0:d=1,afade=t=out:st=${fadeOutStart.toFixed(2)}:d=1.5,atrim=0:${vidDur.toFixed(2)}[aout]`;
+      }
+      const r = run(FFMPEG, [
+        '-y', '-i', out, '-stream_loop', '-1', '-i', musicFile,
+        '-filter_complex', filterComplex,
+        '-map', '0:v', '-map', '[aout]',
+        '-c:v', 'copy', '-c:a', 'aac', '-b:a', '128k',
+        '-t', vidDur.toFixed(3), musicOut,
+      ]);
+      if (r.status === 0 && fs.existsSync(musicOut)) {
+        fs.renameSync(musicOut, out);
+        log('background music mixed:', validMusic);
+      } else {
+        log('music mixing failed:', (r.stderr || '').slice(-500));
+      }
+    } else {
+      log('music file not found:', musicFile);
+    }
+  }
+
   // 6. verify output
   const probe = run(FFPROBE, ['-v', 'error', '-show_entries', 'stream=codec_type,codec_name,width,height,r_frame_rate:format=duration,size', '-of', 'json', out]);
   let info = {};
