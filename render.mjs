@@ -432,37 +432,57 @@ async function main() {
 
   // 5b. mix background music if requested (low volume, fade in/out)
   const musicOpt = (job.options && job.options.music) || 'none';
-  const validMusic = ['calm', 'funk'].includes(musicOpt) ? musicOpt : null;
-  if (validMusic) {
+  const musicTrack = (job.options && job.options.musicTrack) || null;
+  let musicFile = null;
+  let musicLabel = null;
+  if (musicTrack && musicTrack.url && musicTrack.url.startsWith('http')) {
+    // Download searched track
+    try {
+      const ext = musicTrack.url.split('.').pop().split('?')[0] || 'mp3';
+      const dlFile = path.join(os.tmpdir(), `music-${Date.now()}.${ext}`);
+      await download(musicTrack.url, dlFile);
+      if (fs.existsSync(dlFile) && fs.statSync(dlFile).size > 0) {
+        musicFile = dlFile;
+        musicLabel = musicTrack.name || 'searched-track';
+        log('downloaded searched music:', musicLabel);
+      }
+    } catch (e) {
+      log('failed to download searched music:', e && e.message);
+    }
+  }
+  if (!musicFile && ['calm', 'funk'].includes(musicOpt)) {
+    const f = path.join(HERE, 'music', musicOpt + '.mp3');
+    if (fs.existsSync(f)) {
+      musicFile = f;
+      musicLabel = musicOpt;
+    }
+  }
+  if (musicFile) {
     const musicFile = path.join(HERE, 'music', validMusic + '.mp3');
-    if (fs.existsSync(musicFile)) {
-      const musicOut = out.replace(/\.mp4$/, '.music.mp4');
-      const vidDur = total;
-      const fadeOutStart = Math.max(0, vidDur - 1.5);
-      // check if video has audio stream
-      const probe2 = run(FFPROBE, ['-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', out]);
-      const hasVidAudio = (probe2.stdout || '').trim().length > 0;
-      let filterComplex;
-      if (hasVidAudio) {
-        filterComplex = `[1:a]volume=0.15,afade=t=in:st=0:d=1,afade=t=out:st=${fadeOutStart.toFixed(2)}:d=1.5[music];[0:a][music]amix=inputs=2:duration=first:dropout_transition=2[aout]`;
-      } else {
-        filterComplex = `[1:a]volume=0.15,afade=t=in:st=0:d=1,afade=t=out:st=${fadeOutStart.toFixed(2)}:d=1.5,atrim=0:${vidDur.toFixed(2)}[aout]`;
-      }
-      const r = run(FFMPEG, [
-        '-y', '-i', out, '-stream_loop', '-1', '-i', musicFile,
-        '-filter_complex', filterComplex,
-        '-map', '0:v', '-map', '[aout]',
-        '-c:v', 'copy', '-c:a', 'aac', '-b:a', '128k',
-        '-t', vidDur.toFixed(3), musicOut,
-      ]);
-      if (r.status === 0 && fs.existsSync(musicOut)) {
-        fs.renameSync(musicOut, out);
-        log('background music mixed:', validMusic);
-      } else {
-        log('music mixing failed:', (r.stderr || '').slice(-500));
-      }
+    const musicOut = out.replace(/\.mp4$/, '.music.mp4');
+    const vidDur = total;
+    const fadeOutStart = Math.max(0, vidDur - 1.5);
+    // check if video has audio stream
+    const probe2 = run(FFPROBE, ['-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', out]);
+    const hasVidAudio = (probe2.stdout || '').trim().length > 0;
+    let filterComplex;
+    if (hasVidAudio) {
+      filterComplex = `[1:a]volume=0.15,afade=t=in:st=0:d=1,afade=t=out:st=${fadeOutStart.toFixed(2)}:d=1.5[music];[0:a][music]amix=inputs=2:duration=first:dropout_transition=2[aout]`;
     } else {
-      log('music file not found:', musicFile);
+      filterComplex = `[1:a]volume=0.15,afade=t=in:st=0:d=1,afade=t=out:st=${fadeOutStart.toFixed(2)}:d=1.5,atrim=0:${vidDur.toFixed(2)}[aout]`;
+    }
+    const r = run(FFMPEG, [
+      '-y', '-i', out, '-stream_loop', '-1', '-i', musicFile,
+      '-filter_complex', filterComplex,
+      '-map', '0:v', '-map', '[aout]',
+      '-c:v', 'copy', '-c:a', 'aac', '-b:a', '128k',
+      '-t', vidDur.toFixed(3), musicOut,
+    ]);
+    if (r.status === 0 && fs.existsSync(musicOut)) {
+      fs.renameSync(musicOut, out);
+      log('background music mixed:', musicLabel);
+    } else {
+      log('music mixing failed:', (r.stderr || '').slice(-500));
     }
   }
 
