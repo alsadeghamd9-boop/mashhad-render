@@ -310,7 +310,8 @@ async function main() {
         const textFile = path.join(work, `assets/text-${i + 1}.txt`);
         fs.writeFileSync(textFile, s.text);
         // Run piper via shell pipe
-        const cmd = `cat "${textFile}" | python3 -m piper -m "${PIPER_MODEL}" -f "${audioDest}" 2>&1`;
+        const pyBin = process.env.PIPER_PYTHON || 'python3';
+        const cmd = `cat "${textFile}" | ${pyBin} -m piper -m "${PIPER_MODEL}" -f "${audioDest}" 2>&1`;
         const r = spawnSync('bash', ['-c', cmd], { encoding: 'utf8', timeout: 120000 });
         if (r.status === 0 && fs.existsSync(audioDest) && fs.statSync(audioDest).size > 1000) {
           s.audioFile = audioDest;
