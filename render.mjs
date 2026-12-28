@@ -460,7 +460,6 @@ async function main() {
     }
   }
   if (musicFile) {
-    const musicFile = path.join(HERE, 'music', validMusic + '.mp3');
     const musicOut = out.replace(/\.mp4$/, '.music.mp4');
     const vidDur = total;
     const fadeOutStart = Math.max(0, vidDur - 1.5);
