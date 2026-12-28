@@ -105,7 +105,10 @@ function esc(s) {
  * scenes: [{ text, image: 'assets/img-1.jpg'|null, audio: {src, start, dur}|null,
  *            start, dur, lead }]
  */
+import { isExtraTemplate, buildExtraHtml } from './extra-templates.mjs';
+
 export function buildHtml(job, scenes, total, tpl) {
+  if (isExtraTemplate(tpl)) return buildExtraHtml(job, scenes, total, tpl);
   const palette = job.palette || { primary: '#6366F1', accent: '#FF7A6E', dark: '#0B1020' };
   const styleLabel = { promo: 'إعلان', edu: 'شرح', post: 'منشور' }[job.style] || '';
   const sceneHtml = [];
